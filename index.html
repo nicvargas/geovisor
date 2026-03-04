@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>GeoVisor Pro — Plataforma SIG</title>
+
+  <!-- ── Leaflet ── -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css"/>
+
+  <!-- ── Fuentes ── -->
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+
+  <!-- ── Estilos propios ── -->
+  <link rel="stylesheet" href="css/main.css"/>
+
+  <!-- ── Librerías externas ── -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/togeojson/0.16.0/togeojson.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+
+<!-- AUTH -->
+<div id="authScreen">
+  <div class="auth-wrap">
+    <div class="auth-brand">
+      <div class="auth-brand-icon">🌍</div>
+      <h1>Geo<span>Visor</span> Pro</h1>
+      <p>Plataforma SIG · Supabase Edition</p>
+    </div>
+    <div class="auth-card">
+      <div class="auth-tabs">
+        <button class="at on" onclick="swAuth('login',this)">Ingresar</button>
+        <button class="at" onclick="swAuth('reg',this)">Registrarse</button>
+      </div>
+      <div class="aform on" id="loginForm">
+        <div class="af"><label>Correo</label><input type="email" id="lEmail" placeholder="tu@correo.com"/></div>
+        <div class="af"><label>Contraseña</label><input type="password" id="lPass" placeholder="••••••••" onkeydown="if(event.key==='Enter')doLogin()"/></div>
+        <button class="abtn" onclick="doLogin()"><span>Ingresar →</span></button>
+      </div>
+      <div class="aform" id="regForm">
+        <div class="af"><label>Nombre</label><input type="text" id="rName" placeholder="Tu nombre"/></div>
+        <div class="af"><label>Correo</label><input type="email" id="rEmail" placeholder="tu@correo.com"/></div>
+        <div class="af"><label>Contraseña</label><input type="password" id="rPass" placeholder="Mínimo 6 caracteres"/></div>
+        <button class="abtn" onclick="doRegister()"><span>Crear cuenta →</span></button>
+      </div>
+      <div id="authMsg"></div>
+    </div>
+  </div>
+</div>
+
+<!-- PROJECTS -->
+<div id="projectsScreen">
+  <div class="ps-header">
+    <div class="ps-logo"><div class="ps-logo-ic">🌍</div><div class="ps-logo-tx">Geo<span>Visor</span> Pro</div></div>
+    <div class="ps-actions"><div class="ps-user" id="psUser">—</div><button class="ps-logout" onclick="doLogout()">Salir</button></div>
+  </div>
+  <div class="ps-body">
+    <div class="ps-top">
+      <div><h2>Mis Proyectos</h2><p>Selecciona o crea un proyecto</p></div>
+      <button class="new-proj-btn" onclick="openProjModal()">+ Nuevo Proyecto</button>
+    </div>
+    <div class="proj-grid" id="projGrid"><div class="proj-empty"><div class="pe-icon">📁</div>No tienes proyectos. Crea el primero.</div></div>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="app">
+  <header>
+    <div class="hdr-l">
+      <div class="hdr-logo">🌍</div>
+      <span class="hdr-title">Geo<span>Visor</span></span>
+      <div class="hdr-sep"></div>
+      <div class="hdr-proj"><span>Proyecto:</span><span class="hdr-proj-name" id="hdrProjName">—</span></div>
+      <button class="hdr-back" onclick="backToProjects()">← Proyectos</button>
+    </div>
+    <div class="hdr-r">
+      <div class="hdr-stat"><div class="hdr-stat-l">Capas</div><div class="hdr-stat-v" id="statLayers">0</div></div>
+      <div class="hdr-stat"><div class="hdr-stat-l">Features</div><div class="hdr-stat-v" id="statFeatures">0</div></div>
+      <div class="hdr-user" id="hdrUser">—</div>
+      <button class="hdr-logout" onclick="doLogout()">Salir</button>
+    </div>
+  </header>
+
+  <!-- Left: Layers -->
+  <aside class="lpanel">
+    <div class="lp-head">
+      <div class="lp-head-row">
+        <span class="lp-head-title">Capas</span>
+        <button class="lp-add-btn" onclick="openImport()">+ Importar</button>
+      </div>
+    </div>
+    <!-- Filter bar -->
+    <div class="filter-bar">
+      <div class="filter-bar-row">
+        <div class="filter-search">
+          <span class="filter-search-ic">⌕</span>
+          <input type="text" id="layerSearch" placeholder="Buscar capas..." oninput="applySearchFilter()"/>
+        </div>
+        <button class="filter-toggle-btn" id="filterToggleBtn" onclick="toggleFilterPanel()">
+          ⚡ Filtrar <span class="filter-active-badge" id="filterBadge">ON</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Advanced filter panel — REDESIGNED -->
+    <div class="adv-filter" id="advFilter">
+
+      <!-- Header row -->
+      <div class="af-header">
+        <div class="af-header-title">
+          <span class="af-header-title-ic">⚡</span> Filtro por atributos
+        </div>
+        <div class="af-logic-pills">
+          <button class="af-logic-btn on" id="logicAnd" onclick="setLogic('AND',this)">AND</button>
+          <button class="af-logic-btn"    id="logicOr"  onclick="setLogic('OR',this)">OR</button>
+        </div>
+      </div>
+
+      <!-- Layer selector -->
+      <div class="af-layer-row">
+        <select class="af-layer-sel" id="filterLayerSel" onchange="onFilterLayerChange()">
+          <option value="">— selecciona capa a filtrar —</option>
+        </select>
+      </div>
+
+      <!-- Quick text search (all fields) -->
+      <div class="af-quicksearch-wrap">
+        <div class="af-quicksearch-label">
+          <span class="af-qs-ic">🔎</span>
+          <span>Buscar texto en <em>todos</em> los campos</span>
+          <label class="af-cs-toggle" title="Distinguir mayúsculas">
+            <input type="checkbox" id="afCaseSensitive"/>
+            <span>Aa</span>
+          </label>
+        </div>
+        <div class="af-quicksearch-row">
+          <input class="af-qs-input" id="afQuickText" placeholder="Escribe para buscar en todos los campos..." oninput="applyQuickTextFilter()"/>
+          <button class="af-qs-clear" onclick="clearQuickText()" title="Limpiar">✕</button>
+        </div>
+        <div class="af-qs-result" id="afQsResult"></div>
+      </div>
+
+      <div class="af-divider"><span>o filtrar por condiciones</span></div>
+
+      <!-- Condition rows -->
+      <div class="af-conditions" id="filterConditions"></div>
+
+      <!-- Add condition -->
+      <button class="af-add-cond" onclick="addFilterCondition()">＋ Agregar condición</button>
+
+      <!-- Actions -->
+      <div class="af-action-bar">
+        <button class="af-apply" onclick="applyAttrFilter()">▶ Aplicar</button>
+        <button class="af-clear" onclick="clearFilter()">✕ Limpiar</button>
+      </div>
+
+      <!-- Result strip -->
+      <div class="af-result-bar" id="filterResult"></div>
+    </div>
+    <div class="lp-body" id="layerList">
+      <div class="lp-empty"><div class="lp-empty-ic">🗂️</div>Sin capas.<br>Importa Excel, KML,<br>GeoJSON o GPX.</div>
+    </div>
+  </aside>
+
+  <main id="map">
+    <!-- Draw mode bar -->
+    <div id="drawModeBar">
+      <span>📍 Modo agregar punto — Haz clic en el mapa</span>
+      <button onclick="cancelDrawMode()">✕ Cancelar</button>
+    </div>
+    <!-- Draw shape bar -->
+    <div id="drawShapeBar">
+      <span id="drawShapeMsg">✏️ Dibujando...</span>
+      <button onclick="cancelDrawShape()">✕ Cancelar</button>
+    </div>
+    <!-- Selection mode bar -->
+    <div id="selModeBar">
+      <span>🖱️ Modo selección</span>
+      <span class="sel-count" id="selCount">0</span>
+      <span>seleccionados</span>
+      <button class="sm-success" onclick="mergeSelected()">⬡ Unir</button>
+      <button onclick="saveSelectedAsLayer()">💾 Guardar capa</button>
+      <button class="sm-danger" onclick="deleteSelected()">🗑️ Eliminar</button>
+      <button onclick="clearSelection()">✕ Cancelar</button>
+    </div>
+  </main>
+
+  <!-- Right Panel -->
+  <aside class="rpanel">
+
+    <!-- Vertical icon nav -->
+    <div class="rp-nav">
+      <button class="rpn on"  id="rpn-attr"   onclick="swRp('attr',this)"   title="Atributos">
+        <span class="rpn-ic">⊞</span><span class="rpn-lb">Info</span>
+      </button>
+      <button class="rpn"     id="rpn-tools"  onclick="swRp('tools',this)"  title="Herramientas">
+        <span class="rpn-ic">⚙</span><span class="rpn-lb">Tools</span>
+      </button>
+      <div class="rp-nav-sep"></div>
+      <button class="rpn"     id="rpn-style"  onclick="swRp('style',this)"  title="Estilo">
+        <span class="rpn-ic">🎨</span><span class="rpn-lb">Estilo</span>
+      </button>
+      <button class="rpn"     id="rpn-maps"   onclick="swRp('maps',this)"   title="Mapas base">
+        <span class="rpn-ic">🗺</span><span class="rpn-lb">Mapa</span>
+      </button>
+      <div class="rp-nav-sep"></div>
+      <button class="rpn"     id="rpn-export" onclick="swRp('export',this)" title="Exportar">
+        <span class="rpn-ic">↓</span><span class="rpn-lb">Export</span>
+      </button>
+    </div>
+
+    <!-- Content -->
+    <div class="rp-content">
+
+      <!-- ATRIBUTOS -->
+      <div class="rp-pane on" id="rp-attr">
+        <div class="rp-pane-hd"><span class="rp-pane-hd-ic">⊞</span> Atributos</div>
+        <div class="rp-body">
+          <div id="attrEmpty" class="attr-empty">
+            <div class="attr-empty-ic">🖱️</div>
+            <span>Haz clic en cualquier<br>elemento del mapa</span>
+          </div>
+          <div id="attrEditor" style="display:none;">
+            <div class="attr-fname" id="attrName">—</div>
+            <div class="attr-finfo" id="attrInfo">—</div>
+            <div class="sep"></div>
+            <div class="rp-sec-title">Propiedades</div>
+            <div id="attrRows"></div>
+            <div class="attr-add-row">
+              <input class="attr-new" id="newAttrKey" placeholder="clave"/>
+              <input class="attr-new" id="newAttrVal" placeholder="valor"/>
+            </div>
+            <button class="btn secondary btn-sm" onclick="addAttrRow()" style="width:100%;margin-bottom:.5rem;">+ Agregar campo</button>
+            <button class="btn primary" onclick="saveAttrs()"><span>💾 Guardar atributos</span></button>
+            <button class="btn danger" onclick="deleteFeature()">🗑️ Eliminar feature</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- HERRAMIENTAS GEO — ACCORDION -->
+      <div class="rp-pane" id="rp-tools">
+        <div class="rp-pane-hd"><span class="rp-pane-hd-ic">⚙</span> Herramientas</div>
+        <div class="rp-body" style="padding:.6rem .5rem;">
+
+        <!-- SELECT + MERGE -->
+        <div class="geo-tool-card gt-sel" id="gtcard-sel">
+          <div class="geo-tool-hd" onclick="toggleToolCard('sel')">
+            <div class="geo-tool-icon-wrap">🖱️</div>
+            <div class="geo-tool-name">Seleccionar</div>
+            <span class="geo-tool-chevron">›</span>
+          </div>
+          <div class="geo-tool-body">
+            <div class="geo-tool-desc">Haz clic en features del mapa para seleccionarlos. Une, guarda o elimina la selección.</div>
+            <div class="gt-field">
+              <label class="gt-label">Capa activa</label>
+              <select class="gt-select" id="selLayer" onchange="onSelLayerChange()"></select>
+            </div>
+            <button class="btn success btn-sm" style="width:100%;" onclick="startSelMode()"><span>🖱️ Activar selección</span></button>
+            <div class="sel-stat" id="selStat"></div>
+            <div id="selActions" style="display:none;margin-top:.6rem;">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:.35rem;">
+                <button class="btn purple" style="margin-top:0;" onclick="mergeSelected()"><span>⬡ Unir</span></button>
+                <button class="btn danger" style="margin-top:0;" onclick="deleteSelected()"><span>🗑 Eliminar</span></button>
+              </div>
+              <input class="gt-input" id="mergeLayerName" placeholder="Nombre capa resultado" value="Unión" style="margin-top:.4rem;"/>
+              <button class="btn secondary" style="margin-top:.35rem;" onclick="saveSelectedAsLayer()">💾 Guardar como capa</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ADD POINT -->
+        <div class="geo-tool-card gt-pt" id="gtcard-pt">
+          <div class="geo-tool-hd" onclick="toggleToolCard('pt')">
+            <div class="geo-tool-icon-wrap">📍</div>
+            <div class="geo-tool-name">Agregar Punto</div>
+            <span class="geo-tool-chevron">›</span>
+          </div>
+          <div class="geo-tool-body">
+            <div class="geo-tool-desc">Clic en el mapa para añadir un punto con todos los campos existentes en la capa.</div>
+            <div class="gt-field">
+              <label class="gt-label">Capa destino</label>
+              <select class="gt-select" id="addPtLayer"></select>
+            </div>
+            <button class="btn success btn-sm" style="width:100%;" onclick="startAddPointMode()"><span>📍 Activar modo punto</span></button>
+          </div>
+        </div>
+
+        <!-- DISSOLVE -->
+        <div class="geo-tool-card gt-dis" id="gtcard-dis">
+          <div class="geo-tool-hd" onclick="toggleToolCard('dis')">
+            <div class="geo-tool-icon-wrap">⬡</div>
+            <div class="geo-tool-name">Disolver Polígonos</div>
+            <span class="geo-tool-chevron">›</span>
+          </div>
+          <div class="geo-tool-body">
+            <div class="geo-tool-desc">Estilo QGIS — agrupa y funde polígonos. Campos numéricos → suma/min/max/promedio. Campos texto → valores únicos concatenados.</div>
+            <div class="gt-field">
+              <label class="gt-label">Capa de entrada</label>
+              <select class="gt-select" id="dissolveLyr" onchange="onDissolveLayerChange()"></select>
+            </div>
+            <div class="gt-field">
+              <label class="gt-label">Campo de disolución</label>
+              <select class="gt-select" id="dissolveField"><option value="">— disolver TODO en uno —</option></select>
+            </div>
+            <label class="gt-check-row"><input type="checkbox" id="dissolveKeepAll" checked/> Conservar todos los atributos</label>
+            <div class="gt-field">
+              <label class="gt-label">Nombre capa resultado</label>
+              <input class="gt-input" id="dissolveOutName" value="Disuelto"/>
+            </div>
+            <button class="btn purple btn-sm" style="width:100%;margin-top:.4rem;" onclick="runDissolve()"><span>⬡ Ejecutar disolución</span></button>
+            <div id="dissolveResult"></div>
+          </div>
+        </div>
+
+        <!-- DIBUJAR -->
+        <div class="geo-tool-card gt-draw" id="gtcard-draw">
+          <div class="geo-tool-hd" onclick="toggleToolCard('draw')">
+            <div class="geo-tool-icon-wrap">✏️</div>
+            <div class="geo-tool-name">Dibujar en Mapa</div>
+            <span class="geo-tool-chevron">›</span>
+          </div>
+          <div class="geo-tool-body">
+            <div class="geo-tool-desc">Dibuja polígonos o coloca marcadores directamente en el mapa. Se guardan como nuevas features en la capa seleccionada.</div>
+            <div class="gt-field">
+              <label class="gt-label">Capa destino</label>
+              <select class="gt-select" id="drawTargetLayer"></select>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:.4rem;margin-top:.3rem;">
+              <button class="btn purple" style="margin-top:0;" onclick="startDrawPolygon()"><span>⬡ Dibujar polígono</span></button>
+              <button class="btn cyan" style="margin-top:0;" onclick="startDrawMarker()"><span>📌 Colocar marcador</span></button>
+            </div>
+            <div id="drawStatus" style="font-family:'JetBrains Mono',monospace;font-size:.63rem;color:var(--text2);margin-top:.5rem;display:none;"></div>
+          </div>
+        </div>
+
+        <!-- SPATIAL JOIN -->
+        <div class="geo-tool-card gt-sj" id="gtcard-sj">
+          <div class="geo-tool-hd" onclick="toggleToolCard('sj')">
+            <div class="geo-tool-icon-wrap">🔗</div>
+            <div class="geo-tool-name">Unión Espacial</div>
+            <span class="geo-tool-chevron">›</span>
+          </div>
+          <div class="geo-tool-body">
+            <div class="geo-tool-desc">Transfiere atributos entre capas por posición. Punto-en-polígono, intersección por centroide o más cercano.</div>
+            <div class="gt-field">
+              <label class="gt-label">Capa target (enriquecer)</label>
+              <select class="gt-select" id="sjTarget"></select>
+            </div>
+            <div class="gt-field">
+              <label class="gt-label">Capa join (atributos)</label>
+              <select class="gt-select" id="sjJoin" onchange="onSjJoinChange()"></select>
+            </div>
+            <div class="gt-field">
+              <label class="gt-label">Relación espacial</label>
+              <select class="gt-select" id="sjRelation">
+                <option value="within">Punto dentro de polígono</option>
+                <option value="intersects">Intersecta (centroide)</option>
+                <option value="nearest">Más cercano</option>
+              </select>
+            </div>
+            <div class="gt-field">
+              <label class="gt-label">Campos a transferir (multi-sel.)</label>
+              <select class="gt-select" id="sjFields" multiple size="3" style="min-height:62px;"><option value="__all__" selected>— Todos los campos —</option></select>
+            </div>
+            <div class="gt-field">
+              <label class="gt-label">Prefijo campos nuevos</label>
+              <input class="gt-input" id="sjPrefix" value="join_"/>
+            </div>
+            <label class="gt-check-row"><input type="checkbox" id="sjKeepUnmatched" checked/> Conservar features sin match</label>
+            <div class="gt-field">
+              <label class="gt-label">Nombre capa resultado</label>
+              <input class="gt-input" id="sjOutName" value="Spatial Join"/>
+            </div>
+            <button class="btn cyan btn-sm" style="width:100%;margin-top:.4rem;" onclick="runSpatialJoin()"><span>🔗 Ejecutar join espacial</span></button>
+            <div id="sjResult"></div>
+          </div>
+        </div>
+
+        </div><!-- /rp-body tools -->
+      </div><!-- /rp-pane tools -->
+
+      <!-- ESTILO -->
+      <div class="rp-pane" id="rp-style">
+        <div class="rp-pane-hd"><span class="rp-pane-hd-ic">🎨</span> Estilo de Capa</div>
+        <div class="rp-body">
+        <div id="styleEmpty" class="attr-empty">
+          <div class="attr-empty-ic">🎨</div>
+          <span>Selecciona una capa<br>en el panel izquierdo</span>
+        </div>
+        <div id="styleEditor" style="display:none;">
+          <div class="rp-section">
+            <div class="rp-sec-title">Capa activa</div>
+            <div class="attr-fname" id="styleLayerName" style="font-size:1rem;margin-bottom:.2rem;">—</div>
+            <div class="attr-finfo" id="styleLayerInfo" style="margin-bottom:0;">—</div>
+          </div>
+
+          <div class="rp-section">
+            <div class="rp-sec-title">Color de relleno</div>
+            <div class="style-grid" id="colorSwatches">
+              <div class="swatch on" style="background:#f59e0b" data-c="#f59e0b" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#10b981" data-c="#10b981" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#3b82f6" data-c="#3b82f6" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#ef4444" data-c="#ef4444" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#8b5cf6" data-c="#8b5cf6" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#06b6d4" data-c="#06b6d4" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#ec4899" data-c="#ec4899" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#f97316" data-c="#f97316" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#84cc16" data-c="#84cc16" onclick="pickColor(this)"></div>
+              <div class="swatch" style="background:#ffffff" data-c="#ffffff" onclick="pickColor(this)"></div>
+            </div>
+          </div>
+
+          <div class="rp-section">
+            <div class="rp-sec-title">Opacidad</div>
+            <div style="display:flex;align-items:center;gap:.7rem;">
+              <input type="range" id="styleOpacity" min="0" max="100" value="25" style="flex:1;accent-color:var(--amber);" oninput="document.getElementById('styleOpacityVal').textContent=this.value+'%'"/>
+              <span id="styleOpacityVal" style="font-family:'JetBrains Mono',monospace;font-size:.72rem;color:var(--amber);min-width:35px;text-align:right;">25%</span>
+            </div>
+          </div>
+
+          <div class="rp-section">
+            <div class="rp-sec-title">Nombre de la capa</div>
+            <input type="text" id="styleLayerNameInput" class="attr-val" style="width:100%;margin-bottom:.75rem;"/>
+            <button class="btn primary" onclick="saveLayerStyle()"><span>💾 Aplicar estilo</span></button>
+          </div>
+
+          <div class="sep"></div>
+          <button class="btn danger" onclick="deleteSelectedLayer()">🗑️ Eliminar capa permanentemente</button>
+        </div>
+        </div><!-- /rp-body style -->
+      </div><!-- /rp-pane style -->
+
+      <!-- MAPAS BASE -->
+      <div class="rp-pane" id="rp-maps">
+        <div class="rp-pane-hd"><span class="rp-pane-hd-ic">🗺</span> Mapa Base</div>
+        <div class="rp-body">
+          <div class="rp-section"><div class="rp-sec-title">Seleccionar fondo</div><div class="bm-grid" id="bmGrid"></div></div>
+        </div>
+      </div>
+
+      <!-- EXPORTAR -->
+      <div class="rp-pane" id="rp-export">
+        <div class="rp-pane-hd"><span class="rp-pane-hd-ic">↓</span> Exportar</div>
+        <div class="rp-body">
+          <div class="rp-section">
+            <div class="rp-sec-title">Descargar datos</div>
+            <button class="btn primary" onclick="exportAll()"><span>📥 Todo el proyecto (GeoJSON)</span></button>
+            <button class="btn secondary" onclick="exportSelectedLayer()">📄 Capa activa (GeoJSON)</button>
+          </div>
+          <div class="sep"></div>
+          <div class="rp-section">
+            <div class="rp-sec-title">Estadísticas</div>
+            <div id="statsPane" style="font-family:'JetBrains Mono',monospace;font-size:.68rem;color:var(--text2);line-height:2.2;"></div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /rp-content -->
+  </aside>
+
+  <footer>
+    <div class="coords-bar">
+      <div class="ci"><span>LAT</span><span id="fLat">—</span></div>
+      <div class="ci"><span>LNG</span><span id="fLng">—</span></div>
+      <div class="ci"><span>ZOOM</span><span id="fZoom">6</span></div>
+    </div>
+    <div class="footer-right">GeoVisor Pro © 2026</div>
+  </footer>
+</div>
+
+<!-- Project Modal -->
+<div class="overlay" id="projModal">
+  <div class="modal" style="width:400px;">
+    <div class="modal-hd"><span class="modal-title">📁 Nuevo Proyecto</span><button class="modal-close" onclick="closeProjModal()">✕</button></div>
+    <div class="modal-bd"><div class="mf">
+      <div class="mfield"><label>Nombre *</label><input type="text" id="pjName" placeholder="Ej: Inventario Ambiental 2026"/></div>
+      <div class="mfield"><label>Descripción</label><textarea id="pjDesc" placeholder="Descripción breve..."></textarea></div>
+      <button class="btn primary" onclick="createProject()"><span>Crear Proyecto →</span></button>
+    </div></div>
+  </div>
+</div>
+
+<!-- Import Modal -->
+<div class="overlay" id="importModal">
+  <div class="modal" style="width:570px;">
+    <div class="modal-hd"><span class="modal-title" id="importTitle">📂 Importar Capa</span><button class="modal-close" onclick="closeImport()">✕</button></div>
+    <div class="modal-bd">
+      <div id="importStep1">
+        <div class="import-types">
+          <div class="itype on" onclick="selType('excel',this)"><div class="itype-ic">📊</div><div class="itype-nm">Excel/CSV</div></div>
+          <div class="itype" onclick="selType('kml',this)"><div class="itype-ic">🗺️</div><div class="itype-nm">KML</div></div>
+          <div class="itype" onclick="selType('geojson',this)"><div class="itype-ic">🌐</div><div class="itype-nm">GeoJSON</div></div>
+          <div class="itype" onclick="selType('gpx',this)"><div class="itype-ic">🧭</div><div class="itype-nm">GPX</div></div>
+        </div>
+        <div class="mfield" style="margin-bottom:.85rem;"><label>Nombre de la capa</label><input type="text" id="importLayerName" placeholder="Ej: Estaciones meteorológicas"/></div>
+        <div class="drop-zone" id="dropZone" onclick="triggerFile()">
+          <div class="dz-ic">📂</div>
+          <div class="dz-txt" id="dzTxt">Arrastra o haz clic para seleccionar</div>
+          <div class="dz-sub" id="dzSub">Excel, CSV (.xlsx, .xls, .csv)</div>
+        </div>
+        <input type="file" id="fileInput" style="display:none;" onchange="handleFile(event)"/>
+      </div>
+      <div id="importStep2" style="display:none;">
+        <div class="mhint">📋 Vista previa — primeras 5 filas</div>
+        <div class="excel-preview"><table class="exp-table" id="excelTable"></table></div>
+        <div class="rp-sec-title" style="margin:.7rem 0 .45rem;">Mapear columnas *</div>
+        <div class="col-map-grid">
+          <div class="cm-field"><label>Latitud</label><select id="mapLat"></select></div>
+          <div class="cm-field"><label>Longitud</label><select id="mapLng"></select></div>
+          <div class="cm-field"><label>Nombre (opcional)</label><select id="mapName"><option value="">— ninguna —</option></select></div>
+          <div class="cm-field"><label>Límite de filas</label><select id="mapLimit"><option value="0">Todas</option><option value="100">100</option><option value="500">500</option><option value="1000">1000</option><option value="5000">5000</option></select></div>
+        </div>
+        <div style="font-family:'JetBrains Mono',monospace;font-size:.65rem;color:var(--text2);margin-top:.5rem;" id="xlsRowCount"></div>
+        <div class="progress-bar" id="importProg" style="display:none;"><div class="progress-fill" id="progFill" style="width:0%"></div></div>
+        <div style="display:flex;gap:.5rem;margin-top:.85rem;">
+          <button class="btn secondary" style="flex:1;margin-top:0;" onclick="resetImport()">← Volver</button>
+          <button class="btn primary" style="flex:2;margin-top:0;" onclick="doImportExcel()"><span>Importar →</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add Point Attributes Modal -->
+<div class="overlay" id="addPointModal">
+  <div class="modal" style="width:460px;">
+    <div class="modal-hd">
+      <span class="modal-title">📍 Nuevo Punto</span>
+      <button class="modal-close" onclick="cancelNewPoint()">✕</button>
+    </div>
+    <div class="modal-bd">
+      <div class="mhint" id="newPtCoords">Coordenadas: —</div>
+      <div class="rp-sec-title" style="margin-bottom:.6rem;">Atributos del punto</div>
+      <div id="newPtFields" style="display:flex;flex-direction:column;gap:.5rem;max-height:50vh;overflow-y:auto;padding-right:.25rem;"></div>
+      <div style="display:flex;gap:.5rem;margin-top:1rem;">
+        <button class="btn secondary" style="flex:1;margin-top:0;" onclick="cancelNewPoint()">Cancelar</button>
+        <button class="btn primary" style="flex:2;margin-top:0;" onclick="confirmNewPoint()"><span>💾 Guardar Punto</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Draw Shape Attributes Modal -->
+<div class="overlay" id="drawShapeModal">
+  <div class="modal" style="width:460px;">
+    <div class="modal-hd">
+      <span class="modal-title" id="drawShapeModalTitle">✏️ Nueva Feature Dibujada</span>
+      <button class="modal-close" onclick="cancelDrawSave()">✕</button>
+    </div>
+    <div class="modal-bd">
+      <div class="mhint" id="drawShapeInfo">Geometría creada</div>
+      <div class="rp-sec-title" style="margin-bottom:.6rem;">Atributos de la feature</div>
+      <div class="draw-modal-fields" id="drawShapeFields"></div>
+      <div style="display:flex;gap:.5rem;margin-top:1rem;">
+        <button class="btn secondary" style="flex:1;margin-top:0;" onclick="cancelDrawSave()">Cancelar</button>
+        <button class="btn primary" style="flex:2;margin-top:0;" onclick="confirmDrawSave()"><span>💾 Guardar Feature</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+<div id="loader" class="off"><div class="spin"></div><span id="loaderMsg">Cargando...</span></div>
+
+<!-- ══════════════════════════════════════════
+     Scripts propios — orden importante
+     config.js  → credenciales (en .gitignore)
+     state.js   → estado global, constantes, helpers
+     auth.js    → login / registro
+     projects.js → gestión de proyectos
+     map.js     → mapa Leaflet + capas base
+     layers.js  → carga y renderizado de capas
+     import.js  → importar Excel/KML/GeoJSON/GPX
+     selection.js → seleccionar/unir/eliminar features
+     edit.js    → agregar puntos, editar atributos
+     draw.js    → dibujar polígonos y marcadores
+     geoprocess.js → dissolve + spatial join
+     filters.js → filtros por atributos + texto libre
+     export.js  → exportar GeoJSON
+     ui.js      → navegación paneles, acordeón, init
+════════════════════════════════════════════ -->
+  <script src="js/config.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/projects.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/layers.js"></script>
+  <script src="js/import.js"></script>
+  <script src="js/selection.js"></script>
+  <script src="js/edit.js"></script>
+  <script src="js/draw.js"></script>
+  <script src="js/geoprocess.js"></script>
+  <script src="js/filters.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/ui.js"></script>
+
+</body>
+</html>
